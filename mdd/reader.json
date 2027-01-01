@@ -1,0 +1,14 @@
+{
+  "header": {
+    "links": [
+      {
+        "label": "Home",
+        "href": "https://waren.build/gumroad-ts/"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/warengonzaga/gumroad-ts"
+      }
+    ]
+  }
+}
