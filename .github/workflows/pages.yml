@@ -5,24 +5,38 @@ on:
     branches: [main]
     paths:
       - "index.html"
+      - "mdd/**"
+      - "vite.config.ts"
+      - "package.json"
+      - "bun.lock"
+      - ".github/workflows/pages.yml"
+  pull_request:
+    branches: [dev, main]
+    paths:
+      - "index.html"
+      - "mdd/**"
+      - "vite.config.ts"
+      - "package.json"
+      - "bun.lock"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
-  group: "pages"
+  group: pages-${{ github.event_name == 'pull_request' && github.event.pull_request.number || 'production' }}
   cancel-in-progress: false
 
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
+    # The artifact replacement needs write access. Never elevate fork PRs.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pages: read
+      actions: write
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -40,10 +54,69 @@ jobs:
         uses: actions/configure-pages@v6
 
       - name: Upload artifact
+        id: landing
         uses: actions/upload-pages-artifact@v5
         with:
           path: "site"
 
+      - name: Merge MDD Light docs
+        id: docs
+        uses: wgtechlabs/docs-build-flow-action@v0.2.1
+        with:
+          mode: merge
+          source-dir: mdd
+          docs-path: docs
+          base-path: /gumroad-ts/docs/
+
+      - name: Download merged artifact
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANDING_ARTIFACT_ID: ${{ steps.landing.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+          auth="Authorization: Bearer $GH_TOKEN"
+          artifact_id=""
+          for attempt in {1..10}; do
+            artifact_id=$(curl -fsS -H "$auth" "$api/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+              jq -r --arg original "$LANDING_ARTIFACT_ID" '.artifacts[] | select(.name == "github-pages" and .expired == false and (.id | tostring) != $original) | .id')
+            if [[ "$artifact_id" =~ ^[0-9]+$ ]]; then break; fi
+            sleep 3
+          done
+          [[ "$artifact_id" =~ ^[0-9]+$ ]]
+          mkdir merged-pages
+          curl -fsSL --retry 3 --retry-all-errors -H "$auth" "$api/actions/artifacts/$artifact_id/zip" -o merged-pages/artifact.zip
+          unzip -q merged-pages/artifact.zip -d merged-pages
+
+      - name: Verify combined site
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir combined-site
+          tar -xf merged-pages/artifact.tar -C combined-site
+          while IFS= read -r -d '' file; do
+            cmp "$file" "combined-site/${file#site/}"
+          done < <(find site -type f -print0)
+          test -s combined-site/index.html
+          test -s combined-site/docs/index.html
+          test -s combined-site/docs/_mdd/search-index.json
+          test -s combined-site/docs/llms.txt
+          grep -q 'Gumroad TS' combined-site/docs/index.html
+          grep -q '/gumroad-ts/docs/' combined-site/docs/index.html
+          echo "Existing landing page and assets preserved; MDD Light docs, search and llms.txt present."
+
+  deploy:
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    needs: build
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    steps:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
