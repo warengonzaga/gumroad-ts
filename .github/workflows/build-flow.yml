@@ -1,0 +1,46 @@
+name: Build Flow
+
+on:
+  pull_request:
+    branches: [dev, main]
+  push:
+    branches: [dev, main]
+  release:
+    types: [published]
+  workflow_dispatch:
+
+concurrency:
+  group: build-flow-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+  packages: write
+  pull-requests: write
+  security-events: write
+  actions: read
+
+jobs:
+  build-flow:
+    uses: wgtechlabs/build-flow-action/.github/workflows/app.yml@v1.0.3
+    secrets:
+      NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
+    with:
+      ci-profile: node-bun
+      ci-install-command: bun install --frozen-lockfile
+      ci-typecheck-command: bun run typecheck
+      ci-test-command: bun test
+      ci-build-command: bun run build
+      codeql-build-mode: none
+      enable-package: true
+      package-manager: bun
+      package-registry: both
+      package-npm-auth-method: token
+      package-publish-enabled: true
+      package-bot-detection: true
+      # Keep CI/security validation on every PR. Publishing is only for trusted same-repo PRs.
+      publish-pr-artifacts: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot') }}
+      enable-container: false
+      enable-release: true
+      release-commit-convention: clean-commit
+      release-package-manager: bun
