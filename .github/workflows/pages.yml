@@ -54,6 +54,7 @@ jobs:
         uses: actions/configure-pages@v6
 
       - name: Upload artifact
+        id: landing
         uses: actions/upload-pages-artifact@v5
         with:
           path: "site"
@@ -68,10 +69,25 @@ jobs:
           base-path: /gumroad-ts/docs/
 
       - name: Download merged artifact
-        uses: actions/download-artifact@v8.0.2
-        with:
-          name: github-pages
-          path: merged-pages
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LANDING_ARTIFACT_ID: ${{ steps.landing.outputs.artifact_id }}
+        run: |
+          set -euo pipefail
+          api="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY"
+          auth="Authorization: Bearer $GH_TOKEN"
+          artifact_id=""
+          for attempt in {1..10}; do
+            artifact_id=$(curl -fsS -H "$auth" "$api/actions/runs/$GITHUB_RUN_ID/artifacts?per_page=100" |
+              jq -r --arg original "$LANDING_ARTIFACT_ID" '.artifacts[] | select(.name == "github-pages" and .expired == false and (.id | tostring) != $original) | .id')
+            if [[ "$artifact_id" =~ ^[0-9]+$ ]]; then break; fi
+            sleep 3
+          done
+          [[ "$artifact_id" =~ ^[0-9]+$ ]]
+          mkdir merged-pages
+          curl -fsSL --retry 3 --retry-all-errors -H "$auth" "$api/actions/artifacts/$artifact_id/zip" -o merged-pages/artifact.zip
+          unzip -q merged-pages/artifact.zip -d merged-pages
 
       - name: Verify combined site
         shell: bash
